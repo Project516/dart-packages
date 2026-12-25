@@ -108,6 +108,32 @@ class FieldFilter {
   };
 }
 
+/// Runs async actions one at a time, in the order they were asked for.
+class _Lock {
+  Future<void> _last = Future<void>.value();
+
+  Future<T> run<T>(Future<T> Function() action) {
+    final result = _last.then((_) => action());
+    _last = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+}
+
+/// The locks for one [FirestoreWriteQueue].
+class _QueueLocks {
+  /// Keeps each load-then-save of the queue from overwriting another.
+  final queue = _Lock();
+
+  /// Keeps two flushes from sending the same writes.
+  final flush = _Lock();
+
+  static final _byQueue = Expando<_QueueLocks>();
+
+  /// Shared by every client given the same [queue] object.
+  static _QueueLocks of(FirestoreWriteQueue queue) =>
+      _byQueue[queue] ??= _QueueLocks();
+}
+
 /// A minimal Cloud Firestore client over the v1 REST API.
 ///
 /// Authentication is delegated to [idTokenProvider], which returns a Firebase
@@ -159,41 +185,50 @@ class Firestore {
   /// *refuses* is dropped and reported in [FlushResult.rejected], because
   /// retrying it forever would block the queue behind it.
   ///
-  /// Safe to call when nothing is queued, and safe to call repeatedly.
+  /// Safe to call when nothing is queued, and safe to call repeatedly. Writes
+  /// queued while it runs stay queued for the next call.
+  ///
+  /// Throws if the queue's own storage fails. Writes may have reached the
+  /// server by then, and they are sent again by the next call.
   Future<FlushResult> flushWrites() async {
     final queue = _queue;
     if (queue == null) {
       return const FlushResult(replayed: 0, rejected: [], pending: 0);
     }
-    final writes = await queue.load()
+    final locks = _QueueLocks.of(queue);
+    return locks.flush.run(() => _flush(queue, locks.queue));
+  }
+
+  Future<FlushResult> _flush(FirestoreWriteQueue queue, _Lock queueLock) async {
+    final writes = await queueLock.run(queue.load)
       ..sort((a, b) => a.sequence.compareTo(b.sequence));
     var replayed = 0;
     final rejected = <({QueuedWrite write, Object error})>[];
-    final remaining = <QueuedWrite>[];
-    for (var i = 0; i < writes.length; i++) {
-      final write = writes[i];
-      if (remaining.isNotEmpty) {
-        // Already stopped on an unreachable server; everything after it keeps
-        // its place in line.
-        remaining.add(write);
-        continue;
-      }
+    final done = <int>{};
+    for (final write in writes) {
       try {
         await _send(write);
         replayed++;
       } catch (error) {
-        if (_isUnreachable(error)) {
-          remaining.add(write);
-        } else {
-          rejected.add((write: write, error: error));
-        }
+        // Everything from here on keeps its place in line.
+        if (_isUnreachable(error)) break;
+        rejected.add((write: write, error: error));
       }
+      done.add(write.sequence);
     }
-    await queue.save(remaining);
+    // Loaded again because writes may have been queued while sending.
+    final pending = await queueLock.run(() async {
+      final remaining = [
+        for (final write in await queue.load())
+          if (!done.contains(write.sequence)) write,
+      ];
+      await queue.save(remaining);
+      return remaining.length;
+    });
     return FlushResult(
       replayed: replayed,
       rejected: rejected,
-      pending: remaining.length,
+      pending: pending,
     );
   }
 
@@ -239,11 +274,13 @@ class Firestore {
   Future<bool> _enqueue(QueuedWrite Function(int sequence) build) async {
     final queue = _queue;
     if (queue == null) return false;
-    final writes = await queue.load();
-    final next = writes.isEmpty
-        ? 1
-        : writes.map((w) => w.sequence).reduce((a, b) => a > b ? a : b) + 1;
-    await queue.save(<QueuedWrite>[...writes, build(next)]);
+    await _QueueLocks.of(queue).queue.run(() async {
+      final writes = await queue.load();
+      final next = writes.isEmpty
+          ? 1
+          : writes.map((w) => w.sequence).reduce((a, b) => a > b ? a : b) + 1;
+      await queue.save(<QueuedWrite>[...writes, build(next)]);
+    });
     return true;
   }
 

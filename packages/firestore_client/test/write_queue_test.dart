@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -296,6 +297,90 @@ void main() {
       expect(result.replayed, 0);
       expect(result.isDrained, isTrue);
       expect(client.sent, isEmpty);
+    });
+  });
+
+  group('writes that overlap', () {
+    Future<http.Response> ok(http.BaseRequest request) async =>
+        http.Response(jsonEncode(_docJson('teams/254', {'n': 1})), 200);
+
+    test('two offline writes made at once are both kept, in order', () async {
+      final client = _Client(ok)..offline = true;
+      final queue = InMemoryWriteQueue();
+      final firestore = firestoreWith(client, queue: queue);
+
+      await Future.wait([
+        firestore.setDocument('teams/254', {'step': 1}),
+        firestore.setDocument('teams/118', {'step': 2}),
+      ]);
+
+      expect((await queue.load()).map((w) => (w.sequence, w.path)), [
+        (1, 'teams/254'),
+        (2, 'teams/118'),
+      ]);
+    });
+
+    test('a write queued during a flush is kept', () async {
+      final sending = Completer<void>();
+      final release = Completer<void>();
+      final client = _Client((request) async {
+        sending.complete();
+        await release.future;
+        return ok(request);
+      });
+      final queue = InMemoryWriteQueue();
+      final firestore = firestoreWith(client, queue: queue);
+      client.offline = true;
+      await firestore.setDocument('teams/254', {'step': 1});
+      client.offline = false;
+
+      final flush = firestore.flushWrites();
+      await sending.future;
+      client.offline = true;
+      await firestore.setDocument('teams/118', {'step': 2});
+      release.complete();
+      final result = await flush;
+
+      expect(result.replayed, 1);
+      expect(result.pending, 1);
+      expect((await queue.load()).map((w) => w.path), ['teams/118']);
+    });
+
+    test('two flushes at once send each write once', () async {
+      final client = _Client(ok);
+      final firestore = firestoreWith(client, queue: InMemoryWriteQueue());
+      client.offline = true;
+      await firestore.setDocument('teams/254', {'step': 1});
+      client.offline = false;
+
+      final results = await Future.wait([
+        firestore.flushWrites(),
+        firestore.flushWrites(),
+      ]);
+
+      expect(results.map((r) => r.replayed), [1, 0]);
+      expect(client.sent, hasLength(1));
+    });
+
+    test('two clients over one queue do not send a write twice', () async {
+      final client = _Client(ok)..offline = true;
+      final queue = InMemoryWriteQueue();
+      final first = firestoreWith(client, queue: queue);
+      final second = firestoreWith(client, queue: queue);
+      await Future.wait([
+        first.setDocument('teams/254', {'step': 1}),
+        second.setDocument('teams/118', {'step': 2}),
+      ]);
+      expect((await queue.load()).map((w) => w.sequence), [1, 2]);
+      client.offline = false;
+
+      final results = await Future.wait([
+        first.flushWrites(),
+        second.flushWrites(),
+      ]);
+
+      expect(results.map((r) => r.replayed), [2, 0]);
+      expect(client.sent, hasLength(2));
     });
   });
 

@@ -9,6 +9,10 @@
   `--dart-define=CENTRAL_PROJECT_ID=<project>` or `centralFunctionsBaseUrl:`.
   A caller of `Firestore` and `FirebaseAuthSession` passes its own project id
   and API key. A caller of `GoogleDesktopOAuth` passes its own client id.
+- Queued writes are no longer lost when one is queued while `flushWrites` runs,
+  or when two writes fail offline at the same time. Concurrent `flushWrites`
+  calls run one after another, so they do not send the same write twice. This
+  covers every client given the same `FirestoreWriteQueue` object.
 
 ## 0.6.0
 

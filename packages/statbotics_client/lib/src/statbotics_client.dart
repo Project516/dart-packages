@@ -41,19 +41,11 @@ class StatboticsClient {
   /// Statbotics caps the default page size at 100; most FRC events have
   /// fewer than 70 teams so a single request is sufficient.
   Future<List<StatboticsTeamEvent>> getEventTeams(String eventKey) async {
-    final body = await _get(
+    final results = await _getList(
       '/team_events',
+      StatboticsTeamEvent.fromJson,
       queryParameters: <String, String>{'event': eventKey, 'limit': '100'},
     );
-    if (body == null) return const <StatboticsTeamEvent>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    final results = list
-        .map(
-          (json) => StatboticsTeamEvent.fromJson(
-            (json as Map).cast<String, dynamic>(),
-          ),
-        )
-        .toList(growable: true);
     results.sort((a, b) {
       if (a.rank == null && b.rank == null) return 0;
       if (a.rank == null) return 1;
@@ -86,19 +78,11 @@ class StatboticsClient {
       'limit': '1000',
     };
     if (year != null) queryParameters['year'] = year.toString();
-    final body = await _get(
+    final results = await _getList(
       '/team_events',
+      StatboticsTeamEvent.fromJson,
       queryParameters: queryParameters,
     );
-    if (body == null) return const <StatboticsTeamEvent>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    final results = list
-        .map(
-          (json) => StatboticsTeamEvent.fromJson(
-            (json as Map).cast<String, dynamic>(),
-          ),
-        )
-        .toList(growable: true);
     results.sort((a, b) {
       if (a.year != b.year) return b.year.compareTo(a.year);
       return a.event.compareTo(b.event);
@@ -120,22 +104,14 @@ class StatboticsClient {
   /// The 100-row cap is fixed the way the other list methods fix theirs. FRC
   /// has run since 1992, so no team has more seasons than that.
   Future<List<StatboticsTeamYear>> getTeamYears(int team) async {
-    final body = await _get(
+    final results = await _getList(
       '/team_years',
+      StatboticsTeamYear.fromJson,
       queryParameters: <String, String>{
         'team': team.toString(),
         'limit': '100',
       },
     );
-    if (body == null) return const <StatboticsTeamYear>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    final results = list
-        .map(
-          (json) => StatboticsTeamYear.fromJson(
-            (json as Map).cast<String, dynamic>(),
-          ),
-        )
-        .toList(growable: true);
     results.sort((a, b) => b.year.compareTo(a.year));
     return results;
   }
@@ -143,21 +119,14 @@ class StatboticsClient {
   /// `GET /v3/events?year={year}` — returns all events for the given year,
   /// sorted by week then name.
   Future<List<StatboticsEvent>> getEvents(int year) async {
-    final body = await _get(
+    final results = await _getList(
       '/events',
+      StatboticsEvent.fromJson,
       queryParameters: <String, String>{
         'year': year.toString(),
         'limit': '500',
       },
     );
-    if (body == null) return const <StatboticsEvent>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    final results = list
-        .map(
-          (json) =>
-              StatboticsEvent.fromJson((json as Map).cast<String, dynamic>()),
-        )
-        .toList(growable: true);
     results.sort((a, b) {
       final aw = a.week ?? 99;
       final bw = b.week ?? 99;
@@ -170,18 +139,11 @@ class StatboticsClient {
   /// `GET /v3/matches?event={eventKey}&limit=200` — returns all match schedule
   /// entries for the event, sorted by comp level then match number.
   Future<List<StatboticsMatch>> getEventMatches(String eventKey) async {
-    final body = await _get(
+    final results = await _getList(
       '/matches',
+      StatboticsMatch.fromJson,
       queryParameters: <String, String>{'event': eventKey, 'limit': '200'},
     );
-    if (body == null) return const <StatboticsMatch>[];
-    final list = jsonDecode(body) as List<dynamic>;
-    final results = list
-        .map(
-          (json) =>
-              StatboticsMatch.fromJson((json as Map).cast<String, dynamic>()),
-        )
-        .toList(growable: true);
     const levelOrder = <String, int>{
       'qm': 0,
       'ef': 1,
@@ -229,6 +191,20 @@ class StatboticsClient {
 
   void close() {
     _httpClient.close();
+  }
+
+  /// The decoded rows of a list endpoint, or an empty list on 404.
+  Future<List<T>> _getList<T>(
+    String path,
+    T Function(Map<String, dynamic>) fromJson, {
+    required Map<String, String> queryParameters,
+  }) async {
+    final body = await _get(path, queryParameters: queryParameters);
+    if (body == null) return <T>[];
+    return [
+      for (final json in jsonDecode(body) as List<dynamic>)
+        fromJson((json as Map).cast<String, dynamic>()),
+    ];
   }
 
   Future<String?> _get(

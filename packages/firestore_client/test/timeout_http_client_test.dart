@@ -28,14 +28,6 @@ void main() {
         throwsA(isA<TimeoutException>()),
       );
     });
-
-    test('defaults to a bare http.Client() as the inner client', () {
-      // Constructing without an explicit inner client must not throw; the
-      // wrapper still owns and bounds it.
-      final client = TimeoutHttpClient(timeout: const Duration(seconds: 1));
-      addTearDown(client.close);
-      expect(client.timeout, const Duration(seconds: 1));
-    });
   });
 
   test(

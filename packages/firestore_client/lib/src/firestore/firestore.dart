@@ -259,16 +259,6 @@ class Firestore {
     }
   }
 
-  /// Whether [error] means the server was never reached, so the write should
-  /// stay queued rather than being reported as refused.
-  ///
-  /// Same rule as the read path: an answer from the server, unless it says the
-  /// server was temporarily unable to give one.
-  bool _isUnreachable(Object error) {
-    if (error is! FirestoreApiException) return true;
-    return error.statusCode == 429 || error.statusCode >= 500;
-  }
-
   /// Adds [write] to the queue and returns true, or returns false when there is
   /// no queue and the caller should see the original failure.
   Future<bool> _enqueue(QueuedWrite Function(int sequence) build) async {
@@ -302,7 +292,9 @@ class Firestore {
   /// did get one, so it is only cache-eligible when the server said it was
   /// temporarily unable: 429 and 5xx. A 403 or 404 is a real answer and must not
   /// be papered over with stale data.
-  bool _shouldServeFromCache(Object error) {
+  ///
+  /// The same rule decides whether a failed write stays queued.
+  bool _isUnreachable(Object error) {
     if (error is! FirestoreApiException) return true;
     return error.statusCode == 429 || error.statusCode >= 500;
   }
@@ -329,7 +321,7 @@ class Firestore {
     try {
       payload = await request();
     } catch (error) {
-      if (!_shouldServeFromCache(error)) rethrow;
+      if (!_isUnreachable(error)) rethrow;
       final cached = await cache.read(key);
       if (cached == null) rethrow;
       return (payload: cached, fromCache: true);
@@ -389,7 +381,7 @@ class Firestore {
     final key = _cacheKey('doc', path);
     // A deleted document has no payload to cache or decode, so it short-circuits
     // rather than going through _cachedRead. A 404 is a real answer; it is not
-    // cache-eligible, and _shouldServeFromCache would not have served it anyway.
+    // cache-eligible, and _isUnreachable would not have served it anyway.
     var deleted = false;
     final read = await _cachedRead(
       key,

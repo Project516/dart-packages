@@ -339,10 +339,4 @@ class RenderGlassMember extends RenderProxyBox {
     _registry.remove(_id);
     super.detach();
   }
-
-  @override
-  void dispose() {
-    _registry.remove(_id);
-    super.dispose();
-  }
 }

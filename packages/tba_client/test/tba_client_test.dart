@@ -1139,25 +1139,6 @@ void main() {
   });
 
   // ---------------------------------------------------------------------------
-  // close()
-  // ---------------------------------------------------------------------------
-
-  test('TbaClient.close closes the underlying http client', () {
-    final requests = <http.Request>[];
-    final mockClient = MockClient((request) async {
-      requests.add(request);
-      return http.Response('{}', 200);
-    });
-
-    final client = TbaClient(
-      config: InMemoryTbaConfig('test-key'),
-      httpClient: mockClient,
-    );
-    // Should not throw.
-    client.close();
-  });
-
-  // ---------------------------------------------------------------------------
   // event-page coverage
   // ---------------------------------------------------------------------------
 

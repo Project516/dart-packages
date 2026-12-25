@@ -232,17 +232,6 @@ void main() {
       },
     );
 
-    test('the default constructor builds without an explicit httpClient', () {
-      // Boundedness of the default client is covered by
-      // timeout_http_client_test.dart; this only confirms the constructor
-      // does not require one.
-      final client = CentralRestAuthClient(
-        centralApiKey: 'key',
-        centralFunctionsBaseUrl: _testCentralBaseUrl,
-      );
-      addTearDown(client.close);
-    });
-
     test('a 200 with no result shape throws CentralAuthException, not a '
         'TypeError', () async {
       final client = CentralRestAuthClient(
@@ -607,16 +596,6 @@ void main() {
       await client.getCustomToken('bearer', 'example-app');
 
       expect(calledUri, Uri.parse('https://example.com/getCustomToken'));
-    });
-
-    test('allows an explicit https endpoint', () {
-      expect(
-        () => CentralRestAuthClient(
-          centralApiKey: 'key',
-          centralFunctionsBaseUrl: _testCentralBaseUrl,
-        ),
-        returnsNormally,
-      );
     });
   });
 

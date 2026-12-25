@@ -361,6 +361,27 @@ void main() {
       expect(results.map((r) => r.replayed), [1, 0]);
       expect(client.sent, hasLength(1));
     });
+
+    test('two clients over one queue do not send a write twice', () async {
+      final client = _Client(ok)..offline = true;
+      final queue = InMemoryWriteQueue();
+      final first = firestoreWith(client, queue: queue);
+      final second = firestoreWith(client, queue: queue);
+      await Future.wait([
+        first.setDocument('teams/254', {'step': 1}),
+        second.setDocument('teams/118', {'step': 2}),
+      ]);
+      expect((await queue.load()).map((w) => w.sequence), [1, 2]);
+      client.offline = false;
+
+      final results = await Future.wait([
+        first.flushWrites(),
+        second.flushWrites(),
+      ]);
+
+      expect(results.map((r) => r.replayed), [2, 0]);
+      expect(client.sent, hasLength(2));
+    });
   });
 
   group('StringBackedWriteQueue', () {
